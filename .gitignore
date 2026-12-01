@@ -21,3 +21,8 @@ build/
 *.pem
 *.key
 !src/serbia_company_mcp/certs/*.pem
+
+# Cloudflare deploy (cloudflare/)
+cloudflare/node_modules/
+cloudflare/.wrangler/
+cloudflare/worker-configuration.d.ts

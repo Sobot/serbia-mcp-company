@@ -1,0 +1,17 @@
+{
+  "name": "serbia-company-cloudflare",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "prepare-release": "bash prepare_release.sh",
+    "deploy:prod": "wrangler deploy --env production",
+    "typecheck": "wrangler types --env production >/dev/null && tsc --noEmit"
+  },
+  "dependencies": {
+    "@cloudflare/containers": "0.3.7"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3",
+    "wrangler": "4.161.0"
+  }
+}
