@@ -1,0 +1,143 @@
+name: Deploy
+
+# Bakes the newest compatible data release into the image, pushes it to GHCR and Google
+# Artifact Registry (Cloud Run cannot pull from GHCR), deploys to Cloud Run and smoke-tests the
+# new revision.
+#
+# Repository secrets (Settings -> Secrets and variables -> Actions -> Secrets). None of them is a
+# credential (authentication is keyless, through Workload Identity Federation); they are secrets
+# only so that GitHub masks them in this public repo's logs:
+#   GCP_PROJECT        e.g. my-project
+#   GCP_REGION         e.g. europe-west3
+#   GCP_WIF_PROVIDER   projects/<number>/locations/global/workloadIdentityPools/<pool>/providers/<provider>
+#   GCP_SA             deployer@<project>.iam.gserviceaccount.com
+# Repository variables (... -> Variables):
+#   AR_REPO            Artifact Registry Docker repository name, e.g. mcp (too short to mask well)
+#   CLOUD_RUN_SERVICE  optional, defaults to serbia-company-mcp
+# The job runs in the `production` environment, which only main and v* tags may use, and the
+# WIF provider only trusts that environment of this repository (see docs/deployment.md).
+
+on:
+  workflow_call:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+  packages: write
+  id-token: write
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: production
+    env:
+      SERVICE: ${{ vars.CLOUD_RUN_SERVICE || 'serbia-company-mcp' }}
+      SERBIA_COMPANY_DATA_DIR: ${{ github.workspace }}/.data
+      SERBIA_COMPANY_RELEASE_REPO: ${{ github.repository }}
+    steps:
+      # gcloud prints Cloud Run's deterministic URL, https://<service>-<project number>.<region>.run.app.
+      # The project number is not a secret of its own, so mask it explicitly, taking it from the
+      # WIF provider path (projects/<number>/locations/...).
+      - name: Mask the GCP project number
+        env:
+          WIF_PROVIDER: ${{ secrets.GCP_WIF_PROVIDER }}
+        run: echo "::add-mask::$(cut -d/ -f2 <<<"$WIF_PROVIDER")"
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --frozen
+
+      - id: data
+        name: Pull the newest data release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          uv run serbia-company-mcp data pull
+          mkdir -p build
+          cp -L .data/current.sqlite build/companies.sqlite
+          key="$(basename "$(readlink .data/current.sqlite)" .sqlite)"
+          version="$(uv run python -c 'import serbia_company_mcp as m; print(m.__version__)')"
+          sha="$(cut -d- -f2 <<<"$key")"
+          echo "tag=$version-$sha" >> "$GITHUB_OUTPUT"
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+
+      - id: names
+        env:
+          OWNER: ${{ github.repository_owner }}
+          REGION: ${{ secrets.GCP_REGION }}
+          PROJECT: ${{ secrets.GCP_PROJECT }}
+          AR_REPO: ${{ vars.AR_REPO }}
+        run: |
+          owner="$(tr '[:upper:]' '[:lower:]' <<<"$OWNER")"
+          echo "ghcr=ghcr.io/$owner/serbia-company-mcp" >> "$GITHUB_OUTPUT"
+          echo "ar=$REGION-docker.pkg.dev/$PROJECT/$AR_REPO/serbia-company-mcp" >> "$GITHUB_OUTPUT"
+
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WIF_PROVIDER }}
+          service_account: ${{ secrets.GCP_SA }}
+      - uses: google-github-actions/setup-gcloud@v2
+      - name: Docker login to Artifact Registry
+        env:
+          REGION: ${{ secrets.GCP_REGION }}
+        run: gcloud auth configure-docker "$REGION-docker.pkg.dev" --quiet
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          provenance: false # no build metadata (runner paths, env) attached to the image
+          tags: |
+            ${{ steps.names.outputs.ghcr }}:${{ steps.data.outputs.tag }}
+            ${{ steps.names.outputs.ghcr }}:latest
+            ${{ steps.names.outputs.ar }}:${{ steps.data.outputs.tag }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            rs.mcpsrbija.data-key=${{ steps.data.outputs.key }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Deploy to Cloud Run
+        env:
+          REGION: ${{ secrets.GCP_REGION }}
+          PROJECT: ${{ secrets.GCP_PROJECT }}
+          IMAGE: ${{ steps.names.outputs.ar }}:${{ steps.data.outputs.tag }}
+          KEY: ${{ steps.data.outputs.key }}
+        run: |
+          gcloud run deploy "$SERVICE" \
+            --project "$PROJECT" \
+            --region "$REGION" \
+            --image "$IMAGE" \
+            --execution-environment gen2 \
+            --port 8080 --memory 512Mi --cpu 1 --cpu-boost \
+            --min-instances 0 --max-instances 4 --concurrency 80 \
+            --allow-unauthenticated \
+            --labels "data-key=$KEY" \
+            --quiet
+
+      - name: Smoke-test the new revision
+        env:
+          REGION: ${{ secrets.GCP_REGION }}
+          PROJECT: ${{ secrets.GCP_PROJECT }}
+          TAG: ${{ steps.data.outputs.tag }}
+        run: |
+          url="$(gcloud run services describe "$SERVICE" --project "$PROJECT" \
+            --region "$REGION" --format 'value(status.url)')"
+          curl -fsS "$url/health"
+          uv run python scripts/smoke.py "$url/mcp" --expect-full
+          echo "### Deployed $url/mcp ($TAG)" >> "$GITHUB_STEP_SUMMARY"
