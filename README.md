@@ -37,7 +37,7 @@ To add it to Claude Desktop (`claude_desktop_config.json`):
 | --- | --- |
 | `company_lookup` | Name (any script) or MB. Filters: municipality, status, legal form, activity (KD2025 code, prefix or section) and founding dates. With filters only, it lists the matching companies. Results are paginated. |
 | `company_get` | One company by MB: name in both scripts, legal form, APR status, founding date, seat municipality and main activity |
-| `company_lookup_batch` | Up to 1,000 names or MBs, run as an MCP task with progress. Results are counted by status (e.g. "which suppliers are in bankruptcy") |
+| `company_lookup_batch` | Up to 1,000 names or MBs, run as an MCP task with progress (inline on stateless deployments). Results are counted by status (e.g. "which suppliers are in bankruptcy") |
 | `about` | Snapshot date, counts by status, and known gaps |
 | MCP App | `ui://srbija/company/results.html`: a sortable results table with status badges and a detail panel. It is self-contained (no CDN, empty CSP) |
 | Resources | `company://{mb}` and `about://company` |
@@ -88,6 +88,7 @@ Containers deployment for na-snazi).
 | `SERBIA_COMPANY_MAX_AGE` | `30` (days a raw download is reused) |
 | `SERBIA_COMPANY_RELEASE_REPO` | `Sobot/serbia-mcp-company`; empty disables pulling |
 | `FASTMCP_DOCKET_URL` | Task backend; in-memory unless this is a Redis URL |
+| `SERBIA_COMPANY_SYNC_BATCH_LIMIT` | `20`: most batch queries run inline without a task (up to 1,000; Cloudflare sets 1,000) |
 
 ## Development
 

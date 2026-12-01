@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import threading
 import time
 from collections.abc import Callable
@@ -32,6 +33,22 @@ from .search import CompanySearch, LookupFilters, SearchError
 CONTRACT_VERSION = "0.2"
 RESULTS_URI = "ui://srbija/company/results.html"
 SYNC_BATCH_LIMIT = 20
+MAX_BATCH = 1000
+
+
+def sync_batch_limit() -> int:
+    """Most queries company_lookup_batch runs inline, without a background task.
+
+    20 by default, as the contract asks. Stateless deployments have no session to hold a task,
+    so they raise it with SERBIA_COMPANY_SYNC_BATCH_LIMIT (the Cloudflare Container sets 1000,
+    as serbia-address-mcp runs its batches there). Clamped to 1..1000.
+    """
+    try:
+        value = int(os.environ.get("SERBIA_COMPANY_SYNC_BATCH_LIMIT", SYNC_BATCH_LIMIT))
+    except ValueError:
+        return SYNC_BATCH_LIMIT
+    return max(1, min(value, MAX_BATCH))
+
 
 # Query text can be confidential (a lawyer's client), so it is never logged: only the tool,
 # its latency and the result count.
@@ -217,7 +234,8 @@ def create_server(db_path: Path | None = None) -> FastMCP:
             "Up to 1,000 company names or MBs at once (e.g. a column of suppliers). Returns "
             "the best match per query, or null, and counts by status, so it answers 'which "
             "of these are in liquidation or bankruptcy'. Runs as a background task with "
-            "progress when the client supports tasks; otherwise at most 20 queries."
+            "progress when the client supports tasks; otherwise inline, at most 20 queries "
+            "unless the deployment allows more."
         ),
         output_schema=BATCH,
         annotations=_READ_ONLY,
@@ -233,13 +251,14 @@ def create_server(db_path: Path | None = None) -> FastMCP:
         ] = None,
     ) -> ToolResult:
         started = time.perf_counter()
-        if len(queries) > SYNC_BATCH_LIMIT and not _in_task(ctx):
+        limit = sync_batch_limit()
+        if len(queries) > limit and not _in_task(ctx):
             return _error(
                 SearchError(
                     "invalid_argument",
                     f"{len(queries)} queries need a background task; this client did not "
                     "request one.",
-                    f"Send at most {SYNC_BATCH_LIMIT} queries per call, or call it as a task.",
+                    f"Send at most {limit} queries per call, or call it as a task.",
                 )
             )
         search = state.search

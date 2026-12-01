@@ -105,6 +105,24 @@ async def test_large_batch_without_tasks_is_refused(client, monkeypatch):
     assert small.structured_content["matched"] == SYNC_BATCH_LIMIT
 
 
+async def test_stateless_deployments_can_raise_the_inline_limit(client, monkeypatch):
+    from serbia_company_mcp import server
+
+    monkeypatch.setattr(server, "_in_task", lambda ctx: False)
+    monkeypatch.setenv("SERBIA_COMPANY_SYNC_BATCH_LIMIT", "1000")
+    queries = ["07461429", "delta holding"] * 60
+    r = await client.call_tool("company_lookup_batch", {"queries": queries})
+    assert r.structured_content["matched"] == 120
+
+
+@pytest.mark.parametrize(("value", "limit"), [("5", 5), ("0", 1), ("99999", 1000), ("x", 20)])
+def test_sync_batch_limit_is_clamped(monkeypatch, value, limit):
+    from serbia_company_mcp.server import sync_batch_limit
+
+    monkeypatch.setenv("SERBIA_COMPANY_SYNC_BATCH_LIMIT", value)
+    assert sync_batch_limit() == limit
+
+
 async def test_batch_as_background_task(client):
     from fastmcp_tasks import call_tool_task
 
