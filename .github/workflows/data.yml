@@ -1,0 +1,118 @@
+name: Data
+
+# Monthly: download the APR company register (reusing this month's cached download), build the
+# SQLite database only when the data, schema or normaliser changed, test it, publish it as a
+# `data-<key>` release and deploy. A re-run with nothing new stops after the key check.
+
+on:
+  schedule:
+    - cron: "0 4 3 * *" # 04:00 UTC on the 3rd of each month
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Download again even if this month's download is cached"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: data
+  cancel-in-progress: false
+
+env:
+  SERBIA_COMPANY_CACHE_DIR: ${{ github.workspace }}/.cache/scm
+  SERBIA_COMPANY_DATA_DIR: ${{ github.workspace }}/.data
+  SERBIA_COMPANY_RELEASE_REPO: "" # never pull here: this workflow is the producer
+
+jobs:
+  data:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # create the data release
+    outputs:
+      key: ${{ steps.key.outputs.key }}
+      released: ${{ steps.release.outputs.released }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --frozen
+
+      - id: month
+        run: echo "month=$(date -u +%Y-%m)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore this month's raw download
+        uses: actions/cache@v4
+        with:
+          path: .cache/scm/raw
+          key: apr-raw-${{ steps.month.outputs.month }}
+
+      - name: Fetch (reuses a snapshot younger than 30 days)
+        run: uv run serbia-company-mcp data fetch ${{ inputs.force && '--force' || '' }}
+
+      - id: key
+        name: Database key (data sha + schema + normaliser)
+        run: echo "key=$(uv run serbia-company-mcp data key)" >> "$GITHUB_OUTPUT"
+
+      - id: exists
+        name: Is this key already released?
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "data-${{ steps.key.outputs.key }}" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::data-${{ steps.key.outputs.key }} already released; nothing to do"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build
+        if: steps.exists.outputs.exists == 'false'
+        run: uv run serbia-company-mcp data build
+
+      - name: Test the full database
+        if: steps.exists.outputs.exists == 'false'
+        run: uv run pytest -m full -s
+
+      - id: release
+        name: Publish release
+        if: steps.exists.outputs.exists == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KEY: ${{ steps.key.outputs.key }}
+        run: |
+          mkdir -p dist
+          cp -L .data/current.sqlite "dist/$KEY.sqlite"
+          zstd -19 -T0 --rm -q "dist/$KEY.sqlite"
+          (cd dist && sha256sum "$KEY.sqlite.zst" > "$KEY.sqlite.zst.sha256")
+          manifest="$(ls -d .cache/scm/raw/*/ | sort | tail -1)manifest.json"
+          cp "$manifest" "dist/$KEY.manifest.json"
+          snapshot_date="$(jq -r '.snapshot_date' "$manifest")"
+          counts="$(uv run python -c "from serbia_company_mcp.build import read_counts; import json, pathlib; print(json.dumps(read_counts(pathlib.Path('.data/current.sqlite').resolve()), ensure_ascii=False))")"
+          {
+            echo "APR company register (open data), snapshot $snapshot_date."
+            echo
+            echo "- Key: \`$KEY\`"
+            echo "- Counts: \`$counts\`"
+            echo "- Source: https://openapi.apr.gov.rs/api/opendata/companies"
+          } > dist/notes.md
+          gh release create "data-$KEY" \
+            "dist/$KEY.sqlite.zst" "dist/$KEY.sqlite.zst.sha256" "dist/$KEY.manifest.json" \
+            --repo "${{ github.repository }}" \
+            --title "Company data $snapshot_date ($KEY)" --notes-file dist/notes.md --latest=false
+          echo "released=true" >> "$GITHUB_OUTPUT"
+
+  deploy:
+    needs: data
+    if: needs.data.outputs.released == 'true'
+    permissions:
+      contents: read
+      packages: write # push to GHCR
+      id-token: write # authenticate to Google Cloud
+    uses: ./.github/workflows/deploy.yml
+    secrets: inherit

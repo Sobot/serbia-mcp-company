@@ -1,0 +1,81 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --frozen
+      - name: Lint
+        run: |
+          uv run ruff check .
+          uv run ruff format --check .
+      - name: Unit tests (fixture database from real APR rows)
+        run: uv run pytest
+
+  secrets:
+    # Fails the build if a credential-looking string is committed anywhere in history.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: gitleaks
+        run: |
+          docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.18.4 \
+            detect --source /repo --redact --no-banner --exit-code 1
+
+  docker:
+    # Builds the image with the small fixture database and smoke-tests it over HTTP.
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --frozen
+      - run: uv run python scripts/fixture_db.py build/companies.sqlite
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: serbia-company-mcp:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Run and smoke-test
+        run: |
+          docker run -d --name scm -p 8080:8080 serbia-company-mcp:ci
+          for i in $(seq 1 30); do curl -fsS localhost:8080/health && break; sleep 1; done
+          uv run python scripts/smoke.py http://127.0.0.1:8080/mcp
+          docker logs scm
+      - name: Image holds no secrets or local files
+        run: |
+          docker run --rm --entrypoint sh serbia-company-mcp:ci -c \
+            'env; ls -la /app /data' > image.txt
+          ! grep -Ei 'token|secret|password|GCP_|GH_|AWS_' image.txt
+          ! docker run --rm --entrypoint sh serbia-company-mcp:ci -c \
+            'find / -xdev \( -name ".env*" -o -name "*.pem" -o -name "*.key" -o -name ".git" \) \
+              -not -path "*/site-packages/*" -not -path "/usr/*" -not -path "/etc/*" \
+              -not -path "/proc/*" 2>/dev/null' | grep .
