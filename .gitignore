@@ -1,0 +1,23 @@
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+dist/
+*.egg-info/
+.env
+.env.*
+# local data: downloads and built databases never go into git
+*.zip
+*.json.part
+*.sqlite
+*.sqlite.zst
+*.sqlite.tmp
+*.part
+build/
+.cache/
+.data/
+# keys and certificates never go into git, except the public APR intermediate CA
+*.pem
+*.key
+!src/serbia_company_mcp/certs/*.pem
