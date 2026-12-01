@@ -1,0 +1,367 @@
+<!doctype html>
+<html lang="sr-Latn">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Privredni subjekti</title>
+<style>
+  :root {
+    --bg: #ffffff; --fg: #1c1f24; --muted: #5d6673; --line: #e3e6ea; --hover: #f4f6f8;
+    --accent: #2457c5; --active: #1f7a3d; --active-bg: #e3f4e8; --liq: #8a5a00;
+    --liq-bg: #fbf0d9; --bank: #a3242a; --bank-bg: #fbe4e5; --other: #4b5563;
+    --other-bg: #eceef1; --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #17191d; --fg: #e8eaed; --muted: #9aa3ad; --line: #2c3036; --hover: #20242a;
+      --accent: #7da2ff; --active: #6fd08f; --active-bg: #173322; --liq: #f0c060;
+      --liq-bg: #3a2e12; --bank: #ff8a8f; --bank-bg: #3d1a1c; --other: #c3c9d0;
+      --other-bg: #2a2e34; color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #17191d; --fg: #e8eaed; --muted: #9aa3ad; --line: #2c3036; --hover: #20242a;
+    --accent: #7da2ff; --active: #6fd08f; --active-bg: #173322; --liq: #f0c060;
+    --liq-bg: #3a2e12; --bank: #ff8a8f; --bank-bg: #3d1a1c; --other: #c3c9d0;
+    --other-bg: #2a2e34; color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 var(--font); background: var(--bg); color: var(--fg); }
+  main { padding: 12px 14px 14px; }
+  #summary { font-weight: 600; margin: 0 0 4px; }
+  #meta { color: var(--muted); font-size: 12px; margin-bottom: 8px; }
+  #caveats { color: var(--muted); font-size: 12px; margin: 0 0 8px; display: none; }
+  #error { display: none; padding: 10px 12px; border-radius: 8px; background: var(--bank-bg);
+           color: var(--bank); margin-bottom: 8px; }
+  #bar { display: none; height: 10px; border-radius: 5px; overflow: hidden; margin: 6px 0 4px;
+         background: var(--other-bg); }
+  #bar span { display: block; height: 100%; float: left; }
+  #legend { display: none; font-size: 12px; color: var(--muted); margin-bottom: 8px; gap: 12px;
+            flex-wrap: wrap; }
+  #legend i { display: inline-block; width: 9px; height: 9px; border-radius: 2px;
+              margin-right: 4px; vertical-align: 0; }
+  table { width: 100%; border-collapse: collapse; }
+  th { text-align: left; font-size: 12px; font-weight: 600; color: var(--muted);
+       border-bottom: 1px solid var(--line); padding: 6px 8px; white-space: nowrap;
+       cursor: pointer; user-select: none; }
+  th[aria-sort="ascending"]::after { content: " ▲"; }
+  th[aria-sort="descending"]::after { content: " ▼"; }
+  td { border-bottom: 1px solid var(--line); padding: 7px 8px; vertical-align: top; }
+  tbody tr { cursor: pointer; }
+  tbody tr:hover { background: var(--hover); }
+  tbody tr.selected { background: var(--hover); box-shadow: inset 3px 0 0 var(--accent); }
+  tr.failed td { color: var(--muted); cursor: default; }
+  .name { font-weight: 600; }
+  .sub { color: var(--muted); font-size: 12px; }
+  .mb { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .badge { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 12px;
+           white-space: nowrap; }
+  .s-active { color: var(--active); background: var(--active-bg); }
+  .s-in_liquidation { color: var(--liq); background: var(--liq-bg); }
+  .s-in_bankruptcy { color: var(--bank); background: var(--bank-bg); }
+  .s-deleted, .s-other, .s-none { color: var(--other); background: var(--other-bg); }
+  #detail { display: none; margin-top: 10px; border: 1px solid var(--line); border-radius: 8px;
+            padding: 10px 12px; }
+  #detail dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 8px 0; }
+  #detail dt { color: var(--muted); }
+  #detail dd { margin: 0; }
+  .actions { display: flex; gap: 8px; flex-wrap: wrap; }
+  button { font: inherit; border: 1px solid var(--line); background: var(--bg); color: var(--fg);
+           border-radius: 6px; padding: 4px 10px; cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  #empty { color: var(--muted); padding: 10px 0; }
+  @media (max-width: 560px) { .wide { display: none; } }
+</style>
+</head>
+<body>
+<main>
+  <p id="summary">Čekam rezultate…</p>
+  <div id="meta"></div>
+  <div id="error" role="alert"></div>
+  <div id="bar" aria-hidden="true"></div>
+  <div id="legend"></div>
+  <p id="caveats"></p>
+  <table id="table" hidden>
+    <thead><tr>
+      <th data-key="name" scope="col">Naziv</th>
+      <th data-key="mb" scope="col">MB</th>
+      <th data-key="status" scope="col">Status</th>
+      <th data-key="municipality" scope="col" class="wide">Sedište</th>
+      <th data-key="founded" scope="col" class="wide">Osnovan</th>
+    </tr></thead>
+    <tbody id="rows"></tbody>
+  </table>
+  <div id="empty" hidden>Nema rezultata.</div>
+  <section id="detail" aria-live="polite"></section>
+</main>
+<script>
+(() => {
+  "use strict";
+  // ---------------------------------------------------------------- MCP Apps bridge
+  // JSON-RPC 2.0 over postMessage with the host (MCP Apps extension, io.modelcontextprotocol/ui).
+  let nextId = 1;
+  const pending = new Map();
+  const host = window.parent;
+  function send(msg) { host.postMessage({ jsonrpc: "2.0", ...msg }, "*"); }
+  function request(method, params) {
+    const id = nextId++;
+    send({ id, method, params });
+    return new Promise((resolve, reject) => {
+      pending.set(id, { resolve, reject });
+      setTimeout(() => {
+        if (pending.delete(id)) reject(new Error(method + " timed out"));
+      }, 30000);
+    });
+  }
+  function notify(method, params) { send({ method, params }); }
+
+  window.addEventListener("message", (event) => {
+    if (event.source !== host) return;
+    const msg = event.data;
+    if (!msg || msg.jsonrpc !== "2.0") return;
+    if (msg.id !== undefined && pending.has(msg.id) && !msg.method) {
+      const { resolve, reject } = pending.get(msg.id);
+      pending.delete(msg.id);
+      msg.error ? reject(new Error(msg.error.message || "error")) : resolve(msg.result);
+      return;
+    }
+    switch (msg.method) {
+      case "ui/notifications/tool-result":
+        render(msg.params && (msg.params.structuredContent || msg.params));
+        break;
+      case "ui/notifications/host-context-changed":
+        applyContext(msg.params || {});
+        break;
+      case "ui/resource-teardown":
+        if (msg.id !== undefined) send({ id: msg.id, result: {} });
+        break;
+      default:
+        if (msg.id !== undefined && msg.method) {
+          send({ id: msg.id, error: { code: -32601, message: "Method not found" } });
+        }
+    }
+  });
+
+  function applyContext(ctx) {
+    const theme = ctx.theme || (ctx.hostContext && ctx.hostContext.theme);
+    if (theme) document.documentElement.dataset.theme = theme;
+  }
+  async function init() {
+    try {
+      const result = await request("ui/initialize", {
+        protocolVersion: "2026-01-26",
+        appInfo: { name: "serbia-company-results", version: "0.1.0" },
+        appCapabilities: {},
+      });
+      applyContext((result && result.hostContext) || {});
+    } catch (_) { /* hosts without a handshake still send tool results */ }
+    notify("ui/notifications/initialized", {});
+    reportSize();
+  }
+  function reportSize() {
+    notify("ui/notifications/size-changed", {
+      width: document.documentElement.scrollWidth,
+      height: document.documentElement.scrollHeight,
+    });
+  }
+
+  // ---------------------------------------------------------------- rendering
+  const el = (id) => document.getElementById(id);
+  const STATUS = {
+    active: "aktivan", in_liquidation: "u likvidaciji", in_bankruptcy: "u stečaju",
+    deleted: "brisan", other: "ostalo",
+  };
+  const STATUS_ORDER = ["active", "in_liquidation", "in_bankruptcy", "deleted", "other"];
+  const COLORS = {
+    active: "var(--active)", in_liquidation: "var(--liq)", in_bankruptcy: "var(--bank)",
+    deleted: "var(--other)", other: "var(--other)", none: "var(--line)",
+  };
+  let rows = [];
+  let sortKey = null;
+  let sortDir = 1;
+  let selected = -1;
+
+  function esc(s) {
+    return String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({
+      "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+    })[c]);
+  }
+  function badge(status, label) {
+    const cls = status ? "s-" + status : "s-none";
+    return '<span class="badge ' + cls + '" title="' + esc(label || "") + '">' +
+      esc(status ? STATUS[status] || status : "nije nađen") + "</span>";
+  }
+  function rowsFrom(data) {
+    if (!data) return [];
+    if (Array.isArray(data.results)) return data.results.map((r) => ({ result: r }));
+    if (Array.isArray(data.items)) return data.items; // company_lookup_batch
+    return [];
+  }
+  function sortValue(row, key) {
+    const r = row.result;
+    if (!r) return key === "name" ? String(row.query || "") : "￿";
+    switch (key) {
+      case "name": return r.name.text_latin.toLowerCase();
+      case "status": return STATUS_ORDER.indexOf(r.status);
+      case "municipality": return (r.registered_address.municipality || "").toLowerCase();
+      case "founded": return r.founded || "";
+      default: return r[key] || "";
+    }
+  }
+
+  function render(data) {
+    const err = data && data.error;
+    el("error").style.display = err ? "block" : "none";
+    el("error").textContent = err ? err.message + " " + (err.hint || "") : "";
+    el("summary").textContent = (data && data.summary) || (err ? "Greška" : "");
+    const meta = [];
+    if (data && data.as_of_date) meta.push("APR presek " + data.as_of_date);
+    if (data && data.page && data.page.total > data.page.shown) {
+      meta.push("prikazano " + (data.page.offset + 1) + "–" +
+        (data.page.offset + data.page.shown) + " od " + data.page.total);
+    }
+    el("meta").textContent = meta.join(" · ");
+    const caveats = ((data && data.caveats) || []).filter((c) => !/^From the APR/.test(c));
+    el("caveats").style.display = caveats.length ? "block" : "none";
+    el("caveats").textContent = caveats.join(" ");
+    rows = rowsFrom(data);
+    sortKey = null;
+    selected = -1;
+    renderBar(data);
+    renderRows();
+    el("detail").style.display = "none";
+    if (rows.length === 1 && rows[0].result) showDetail(0);
+    setTimeout(reportSize, 30);
+  }
+
+  function renderBar(data) {
+    const counts = data && data.by_status;
+    if (!counts || !data.items) {
+      el("bar").style.display = "none";
+      el("legend").style.display = "none";
+      return;
+    }
+    const total = data.items.length || 1;
+    const parts = STATUS_ORDER.filter((s) => counts[s]).map((s) => [s, counts[s]]);
+    if (data.unmatched) parts.push(["none", data.unmatched]);
+    el("bar").innerHTML = parts.map(([s, n]) =>
+      '<span style="width:' + (100 * n / total) + "%;background:" + COLORS[s] + '"></span>').join("");
+    el("legend").innerHTML = parts.map(([s, n]) =>
+      '<span><i style="background:' + COLORS[s] + '"></i>' +
+      esc(s === "none" ? "nije nađen" : STATUS[s]) + " " + n + "</span>").join("");
+    el("bar").style.display = "block";
+    el("legend").style.display = "flex";
+  }
+
+  function renderRows() {
+    const body = el("rows");
+    body.innerHTML = "";
+    el("table").hidden = !rows.length;
+    el("empty").hidden = !!rows.length;
+    document.querySelectorAll("th").forEach((th) => {
+      th.setAttribute("aria-sort", th.dataset.key === sortKey
+        ? (sortDir > 0 ? "ascending" : "descending") : "none");
+    });
+    rows.forEach((row, i) => {
+      const r = row.result;
+      const tr = document.createElement("tr");
+      tr.dataset.index = String(i);
+      if (i === selected) tr.className = "selected";
+      if (!r) {
+        tr.className = "failed";
+        tr.innerHTML = '<td><div>' + esc(row.query) + '</div><div class="sub">' +
+          esc((row.caveats || [])[0] || "nema ga u APR otvorenim podacima") + "</div></td>" +
+          "<td></td><td>" + badge(null) + '</td><td class="wide"></td><td class="wide"></td>';
+      } else {
+        const cyr = r.name.script === "cyrl" && r.name.text !== r.name.text_latin;
+        tr.innerHTML = '<td><div class="name">' + esc(r.name.text) + "</div>" +
+          (cyr ? '<div class="sub">' + esc(r.name.text_latin) + "</div>" : "") +
+          '<div class="sub">' + esc(r.legal_form) +
+          (r.main_activity ? " · " + esc(r.main_activity.code) + " " +
+            esc(r.main_activity.name) : "") +
+          (row.query ? " · upit: " + esc(row.query) : "") + "</div></td>" +
+          '<td class="mb">' + esc(r.mb) + "</td>" +
+          "<td>" + badge(r.status, r.status_label) + "</td>" +
+          '<td class="wide">' + esc(r.registered_address.municipality) + "</td>" +
+          '<td class="wide mb">' + esc(r.founded || "") + "</td>";
+      }
+      body.appendChild(tr);
+    });
+  }
+
+  function showDetail(i) {
+    const r = rows[i] && rows[i].result;
+    if (!r) return;
+    selected = i;
+    document.querySelectorAll("#rows tr").forEach((tr) =>
+      tr.classList.toggle("selected", Number(tr.dataset.index) === i));
+    const c = r.citation || {};
+    const items = [
+      ["Poslovno ime", r.name.text],
+      r.name.script === "cyrl" ? ["Latinicom", r.name.text_latin] : null,
+      ["Matični broj", r.mb],
+      ["Pravna forma", r.legal_form_label || r.legal_form],
+      ["Status", r.status_label],
+      ["Osnovan", r.founded || "—"],
+      ["Sedište", r.registered_address.municipality + " (" + r.municipality_code + ")"],
+      r.main_activity ? ["Delatnost", r.main_activity.code + " " + r.main_activity.name +
+        (r.main_activity.classification ? " (" + r.main_activity.classification + ")" : "")] : null,
+      ["Izvor", (c.source || "") + (c.caveat ? " — " + c.caveat : "")],
+    ].filter(Boolean);
+    el("detail").innerHTML = "<dl>" + items.map(([k, v]) =>
+      "<dt>" + esc(k) + "</dt><dd>" + esc(v) + "</dd>").join("") + "</dl>" +
+      '<div class="actions">' +
+      '<button class="primary" data-use="' + esc(r.mb) + '">Koristi ovaj subjekt</button>' +
+      '<button data-refresh="' + esc(r.mb) + '">Osveži iz registra</button></div>';
+    el("detail").style.display = "block";
+    reportSize();
+  }
+
+  async function refresh(mb) {
+    try {
+      const result = await request("tools/call", { name: "company_get", arguments: { mb } });
+      if (result && result.structuredContent) render(result.structuredContent);
+    } catch (err) {
+      el("error").style.display = "block";
+      el("error").textContent = "Ne mogu da učitam subjekt: " + err.message;
+    }
+  }
+  function useCompany(mb) {
+    const row = rows.find((x) => x.result && x.result.mb === mb);
+    const name = row ? row.result.name.text_latin : "";
+    notify("ui/message", {
+      role: "user",
+      content: [{ type: "text", text: "Koristi privredni subjekt " + name + " (MB " + mb + ")." }],
+    });
+  }
+
+  document.addEventListener("click", (event) => {
+    const use = event.target.closest("[data-use]");
+    if (use) { useCompany(use.dataset.use); return; }
+    const again = event.target.closest("[data-refresh]");
+    if (again) { refresh(again.dataset.refresh); return; }
+    const th = event.target.closest("th[data-key]");
+    if (th) {
+      const key = th.dataset.key;
+      sortDir = sortKey === key ? -sortDir : 1;
+      sortKey = key;
+      const chosen = rows[selected];
+      rows.sort((a, b) => {
+        const x = sortValue(a, key), y = sortValue(b, key);
+        return (x < y ? -1 : x > y ? 1 : 0) * sortDir;
+      });
+      selected = chosen ? rows.indexOf(chosen) : -1;
+      renderRows();
+      return;
+    }
+    const tr = event.target.closest("#rows tr");
+    if (tr && !tr.classList.contains("failed")) showDetail(Number(tr.dataset.index));
+  });
+
+  window.__renderCompanies = render; // for local preview and tests
+  init();
+})();
+</script>
+</body>
+</html>
