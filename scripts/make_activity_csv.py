@@ -41,7 +41,7 @@ def main() -> int:
                 rows.setdefault(code, (code, classification, section, item[name].strip()))
     OUT.parent.mkdir(parents=True, exist_ok=True)
     with OUT.open("w", encoding="utf-8", newline="") as fh:
-        writer = csv.writer(fh)
+        writer = csv.writer(fh, lineterminator="\n")
         writer.writerow(["code", "classification", "section", "name"])
         writer.writerows(sorted(rows.values(), key=lambda r: (len(r[0]) > 1, r[0])))
     print(f"wrote {len(rows)} codes to {OUT}", file=sys.stderr)
