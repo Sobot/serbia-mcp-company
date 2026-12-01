@@ -60,6 +60,8 @@ by_status, caveats, coverage_gaps, as_of_date}`.
 - **Task.** The tool is declared with `task=True`. FastMCP runs it as a background task with
   progress notifications whenever the client supports MCP tasks.
 - **Clients without tasks.** At most 20 queries; above that it returns `invalid_argument`.
+  This includes stateless deployments (the Cloudflare Container), which have no session to
+  hold a task.
 - **Task backend.** In memory, unless `FASTMCP_DOCKET_URL` points at Redis. Set Redis before
   running more than one instance.
 

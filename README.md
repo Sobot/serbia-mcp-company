@@ -66,7 +66,8 @@ An official APR extract is the authentic record.
 
 More detail is in [docs/data.md](docs/data.md) (data and caching), [docs/search.md](docs/search.md)
 (normalisation and ranking), [docs/mcp.md](docs/mcp.md) (MCP surface) and
-[docs/deployment.md](docs/deployment.md) (GitHub Actions and Cloud Run).
+[docs/deployment.md](docs/deployment.md) (GitHub Actions and Cloud Run, plus a Cloudflare
+Containers deployment for na-snazi).
 
 ## Data commands
 

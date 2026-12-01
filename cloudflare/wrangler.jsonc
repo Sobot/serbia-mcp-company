@@ -1,0 +1,31 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // No account_id here: this repository is public. Set CLOUDFLARE_ACCOUNT_ID (na-snazi's account, next to Konza)
+  // in your shell before deploying; wrangler reads it from the environment.
+  "name": "serbia-company",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  "observability": { "enabled": true },
+
+  // Production: `npm run deploy:prod` after `npm run prepare-release` (puts the newest data release in
+  // ../build/companies.sqlite, which the root Dockerfile bakes in). No public URL: nasnazi-api-production
+  // reaches it through a `COMPANY` service binding. Bindings are not inherited by environments.
+  "env": {
+    "production": {
+      "name": "serbia-company-production",
+      "workers_dev": false,
+      "preview_urls": false,
+      "containers": [
+        {
+          "class_name": "CompanyContainer",
+          "image": "../Dockerfile",
+          "image_build_context": "..",
+          "instance_type": "basic", // 1/4 vCPU, 1 GiB, 4 GB disk; the database is ~64 MB, the server uses ~100 MiB
+          "max_instances": 2
+        }
+      ],
+      "durable_objects": { "bindings": [{ "name": "COMPANY", "class_name": "CompanyContainer" }] },
+      "migrations": [{ "tag": "v1", "new_sqlite_classes": ["CompanyContainer"] }]
+    }
+  }
+}

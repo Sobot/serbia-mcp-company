@@ -43,6 +43,25 @@ jobs:
           docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.18.4 \
             detect --source /repo --redact --no-banner --exit-code 1
 
+  cloudflare:
+    # Typechecks the Cloudflare Worker that fronts the container (cloudflare/). Deploying it stays manual
+    # (docs/deployment.md); this job needs no secrets and touches no Cloudflare account.
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: cloudflare
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: cloudflare/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm run typecheck
+
   docker:
     # Builds the image with the small fixture database and smoke-tests it over HTTP.
     runs-on: ubuntu-latest

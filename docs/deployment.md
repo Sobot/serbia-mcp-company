@@ -159,3 +159,29 @@ gh workflow run deploy.yml
 - **APR certificate.** If APR changes its certificate chain, the fetch fails with a TLS
   error. Replace `src/serbia_company_mcp/certs/apr-intermediate.pem` with the issuer named by
   the new leaf certificate's AIA URL. Never turn verification off.
+
+## Cloudflare Containers (for na-snazi)
+
+`cloudflare/` deploys the same image as a Cloudflare Container, `serbia-company-production`, on na-snazi's account
+next to Konza and `serbia-address-production`. It has no public URL: `nasnazi-api-production` reaches it through a
+`COMPANY` service binding.
+
+It runs stateless with JSON responses (`FASTMCP_STATELESS_HTTP` and `FASTMCP_JSON_RESPONSE`, set in
+`cloudflare/src/index.ts`), so each call is one POST with no MCP session. Without a session there are no background
+tasks: `company_lookup_batch` runs inline with at most 20 queries per call, and larger batches return
+`invalid_argument`.
+
+`wrangler.jsonc` carries no `account_id`, because this repository is public. Export it before deploying:
+
+```bash
+cd cloudflare
+npm ci
+npm run prepare-release                    # newest data release -> ../build/companies.sqlite (needs uv)
+npx wrangler login                         # na-snazi's Cloudflare account
+export CLOUDFLARE_ACCOUNT_ID=<na-snazi account id>
+npm run deploy:prod                        # builds ../Dockerfile with Docker, pushes it, deploys the Worker
+```
+
+Deploy this before adding the `COMPANY` binding to the na-snazi API: that deploy fails while the bound Worker
+doesn't exist. A new data release reaches Cloudflare only on the next `prepare-release` + `deploy:prod` (the
+monthly Data workflow deploys Cloud Run only).
