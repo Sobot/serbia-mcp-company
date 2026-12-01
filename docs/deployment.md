@@ -162,26 +162,35 @@ gh workflow run deploy.yml
 
 ## Cloudflare Containers (for na-snazi)
 
-`cloudflare/` deploys the same image as a Cloudflare Container, `serbia-company-production`, on na-snazi's account
-next to Konza and `serbia-address-production`. It has no public URL: `nasnazi-api-production` reaches it through a
-`COMPANY` service binding.
+`cloudflare/` deploys the same image as a Cloudflare Container, `serbia-company-production`. It works exactly like
+`serbia-address-production` from serbia-mcp-address, on the same na-snazi account next to Konza.
 
-It runs stateless with JSON responses (`FASTMCP_STATELESS_HTTP` and `FASTMCP_JSON_RESPONSE`, set in
-`cloudflare/src/index.ts`), so each call is one POST with no MCP session. Without a session there are no background
-tasks: `company_lookup_batch` runs inline with at most 20 queries per call, and larger batches return
-`invalid_argument`.
-
-`wrangler.jsonc` carries no `account_id`, because this repository is public. Export it before deploying:
+- **No public URL.** `workers_dev` and preview URLs are off. `nasnazi-api-production` reaches the Worker through a
+  `COMPANY` service binding, and the Worker forwards only `/mcp` and `/health` to the container.
+- **Stateless, JSON responses.** `cloudflare/src/index.ts` sets `FASTMCP_STATELESS_HTTP` and `FASTMCP_JSON_RESPONSE`,
+  so each call is one POST with no MCP session. Any instance can answer it, and a restart loses nothing.
+- **Batches run inline.** Without a session there are no background tasks. The Worker sets
+  `SERBIA_COMPANY_SYNC_BATCH_LIMIT=1000`, so `company_lookup_batch` takes its full 1,000 queries in one call, as the
+  address batch does there. A 1,000-query batch takes about 0.5 s and 110 MiB. Elsewhere the inline limit stays at the
+  contract's 20.
+- **Instance.** `basic` (1/4 vCPU, 1 GiB, 4 GB disk), at most 2 instances, asleep after 30 minutes idle. The
+  database is 64 MB and the server uses about 100 MiB.
+- **Account.** `wrangler.jsonc` pins na-snazi's `account_id`, the same one serbia-mcp-address uses. It is an
+  identifier, not a credential: deploying still needs `wrangler login` to that account.
 
 ```bash
 cd cloudflare
 npm ci
-npm run prepare-release                    # newest data release -> ../build/companies.sqlite (needs uv)
-npx wrangler login                         # na-snazi's Cloudflare account
-export CLOUDFLARE_ACCOUNT_ID=<na-snazi account id>
-npm run deploy:prod                        # builds ../Dockerfile with Docker, pushes it, deploys the Worker
+npm run prepare-release   # newest data release -> ../build/companies.sqlite (needs uv)
+npx wrangler login        # na-snazi's Cloudflare account
+npm run deploy:prod       # builds ../Dockerfile with Docker, pushes it, deploys the Worker
 ```
 
+To check a change without deploying, run `npx wrangler deploy --env production --dry-run`. It builds the image and
+lists the `COMPANY` binding. CI runs the Worker's typecheck on every push and PR.
+
 Deploy this before adding the `COMPANY` binding to the na-snazi API: that deploy fails while the bound Worker
-doesn't exist. A new data release reaches Cloudflare only on the next `prepare-release` + `deploy:prod` (the
-monthly Data workflow deploys Cloud Run only).
+doesn't exist. In the na-snazi API's wrangler config, the binding is
+`{ "binding": "COMPANY", "service": "serbia-company-production" }` beside the existing `ADDRESS` one. A new data
+release reaches Cloudflare only on the next `prepare-release` + `deploy:prod`; the monthly Data workflow deploys
+Cloud Run only.

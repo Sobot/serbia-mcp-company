@@ -1,7 +1,8 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  // No account_id here: this repository is public. Set CLOUDFLARE_ACCOUNT_ID (na-snazi's account, next to Konza)
-  // in your shell before deploying; wrangler reads it from the environment.
+  // na-snazi's Cloudflare account, next to Konza and serbia-address-production (same id as serbia-mcp-address).
+  // An account id is an identifier, not a credential: deploying still needs `wrangler login` to that account.
+  "account_id": "8c5277a7f4c163b8c50c122a9c9c25a8",
   "name": "serbia-company",
   "main": "src/index.ts",
   "compatibility_date": "2026-11-01",
